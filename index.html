@@ -46,6 +46,7 @@ details{margin-top:12px}summary{font-weight:600;min-height:40px;display:flex;ali
 .sess div{flex:1 1 60%;font-size:14px}
 .sess button{min-height:40px;flex:0 0 auto;font-size:14px;padding:0 12px}
 .note{font-size:13px;color:var(--dim)}
+button.sm{min-height:36px;flex:0 0 auto;font-size:13px;padding:0 12px}
 </style>
 </head>
 <body>
@@ -74,6 +75,21 @@ details{margin-top:12px}summary{font-weight:600;min-height:40px;display:flex;ali
 </div>
 
 <div class="card" style="margin-top:10px">
+ <div class="lab" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+  <span style="flex:1"><span style="color:var(--acc)">■</span> スペクトル（今） <span style="color:#ffd23f">■</span> 最大値</span>
+  <button id="hold" class="sm">ホールド解除</button>
+ </div>
+ <div class="fig" style="height:220px"><canvas id="cF"></canvas></div>
+ <div class="note" id="pkList">強い周波数: --</div>
+</div>
+
+<div class="card" style="margin-top:10px">
+ <div class="lab">スペクトログラム（1/3オクターブ・直近2分／過去記録は全体）<span id="sgInfo"></span></div>
+ <div class="fig" style="height:220px"><canvas id="cG"></canvas></div>
+ <div class="note">横=時間、縦=周波数（下が低音）、明るいほど大きい音。黄色の線はマーク。<span style="color:var(--spd)">青線</span>は速度。</div>
+</div>
+
+<div class="card" style="margin-top:10px">
  <div class="lab"><span style="color:var(--acc)">■</span> dB(A) と <span style="color:var(--spd)">■</span> 速度（直近5分）</div>
  <div class="fig"><canvas id="cT"></canvas></div>
 </div>
@@ -93,7 +109,7 @@ details{margin-top:12px}summary{font-weight:600;min-height:40px;display:flex;ali
 <details open>
  <summary>保存した記録</summary>
  <div id="list"></div>
- <p class="note">CSV の列: 時刻, 緯度, 経度, GPS精度m, 速度km/h, 方位, dB(A) Leq, dB(A)最大, dB(Z), 卓越周波数Hz, 帯域4つ, マーク。1秒ごとに1行。記録はこの端末のブラウザ内に保存されます。</p>
+ <p class="note">CSV の列: 時刻, 緯度, 経度, GPS精度m, 速度km/h, 方位, dB(A) Leq, dB(A)最大, dB(Z), 卓越周波数Hz, 帯域4つ, マーク, 1/3オクターブ26帯域(25Hz〜8kHz)。1秒ごとに1行。記録はこの端末のブラウザ内に保存されます。</p>
 </details>
 
 <script>
@@ -111,7 +127,10 @@ const cal=()=>100+(parseFloat($('cal').value)||0);
 const fmt=(v,d=1)=>v==null||!isFinite(v)?'':(+v).toFixed(d);
 function status(t,err){$('status').textContent=t;$('status').className=err?'err':'';}
 
-let wA,fbuf,tbuf;
+let wA,fbuf,tbuf,specSum=null,specN=0,specEma,specHold,frame=0;
+// 1/3オクターブ中心周波数 25Hz〜8kHz（26本）
+const OCT=[];for(let n=-16;n<=9;n++)OCT.push(1000*2**(n/3));
+const OCTL=['25','31.5','40','50','63','80','100','125','160','200','250','315','400','500','630','800','1k','1.25k','1.6k','2k','2.5k','3.15k','4k','5k','6.3k','8k'];
 function analyse(){
  an.getFloatTimeDomainData(tbuf);
  let s=0;for(let i=0;i<tbuf.length;i++)s+=tbuf[i]*tbuf[i];
@@ -122,6 +141,10 @@ function analyse(){
   if(p>pk){pk=p;pkf=f;}for(let b=0;b<4;b++)if(f>=BANDS[b][1]&&f<BANDS[b][2])bp[b]+=p;}
  if(tot<=0)return;
  const z=10*Math.log10(ms);
+ // 絶対パワー（dBFS基準）に揃えたスペクトル：1秒平均用と表示用EMA
+ const k=ms/tot;if(!specSum)specSum=new Float64Array(fbuf.length);
+ for(let i=1;i<fbuf.length;i++){const p=10**(fbuf[i]/10)*k;specSum[i]+=p;specEma[i]=specEma[i]*0.6+p*0.4;if(specEma[i]>specHold[i])specHold[i]=specEma[i];}
+ specN++;if(++frame%2===0)drawF();
  acc1s.push({z,a:z+10*Math.log10(wt/tot),pkf,bp:bp.map(p=>z+10*Math.log10(p/tot+1e-12))});
 }
 function energyAvg(arr){return 10*Math.log10(arr.reduce((s,v)=>s+10**(v/10),0)/arr.length);}
@@ -139,14 +162,18 @@ function tick(){
  const la=energyAvg(A)+C,mx=Math.max(...A)+C,lz=energyAvg(Z)+C;
  const pkf=acc1s.map(x=>x.pkf).sort((a,b)=>a-b)[acc1s.length>>1];
  const bands=[0,1,2,3].map(b=>energyAvg(acc1s.map(x=>x.bp[b]))+C);acc1s=[];
+ const hz=ctx.sampleRate/an.fftSize;
+ const oct=OCT.map(fc=>{const lo=Math.max(1,Math.ceil(fc*2**(-1/6)/hz)),hi=Math.floor(fc*2**(1/6)/hz);let p=0;
+  for(let i=lo;i<=Math.max(lo,hi);i++)p+=specSum[i];return Math.round((10*Math.log10(p/specN+1e-15)+C)*10)/10;});
+ specSum.fill(0);specN=0;
  const fresh=lastPos&&Date.now()-lastPos.t<5000?lastPos:null;
- const r={t:Date.now(),lat:fresh?.lat,lon:fresh?.lon,acc:fresh?.acc,spd:fresh?.spd,hdg:fresh?.hdg,la,mx,lz,pkf,bands,m:markFlag?1:0};
+ const r={t:Date.now(),lat:fresh?.lat,lon:fresh?.lon,acc:fresh?.acc,spd:fresh?.spd,hdg:fresh?.hdg,la,mx,lz,pkf,bands,oct,m:markFlag?1:0};
  markFlag=false;session.rows.push(r);
  $('db').textContent=fmt(la);$('dbz').textContent=fmt(lz);$('peak').textContent=Math.round(pkf)+' Hz';
  $('spd').innerHTML=(fresh&&fresh.spd!=null?fmt(fresh.spd,0):'--')+'<small>km/h</small>';
  $('acc').textContent=fresh?Math.round(fresh.acc)+' m':'待機中';
  bands.forEach((v,i)=>{$('b'+i).style.width=Math.max(0,Math.min(100,(v-30)/70*100))+'%';$('bv'+i).textContent=fmt(v,0);});
- drawT();drawS();
+ drawT();drawS();drawG();
  if(session.rows.length%10===0)save();
 }
 
@@ -161,6 +188,7 @@ async function start(){
  an=ctx.createAnalyser();an.fftSize=8192;an.smoothingTimeConstant=0;
  ctx.createMediaStreamSource(stream).connect(an);
  fbuf=new Float32Array(an.frequencyBinCount);tbuf=new Float32Array(an.fftSize);
+ specSum=new Float64Array(fbuf.length);specN=0;specEma=new Float64Array(fbuf.length);specHold=new Float64Array(fbuf.length);
  wA=new Float32Array(an.frequencyBinCount);for(let i=1;i<wA.length;i++)wA[i]=aW(i*ctx.sampleRate/an.fftSize);
  if('geolocation' in navigator)watchId=navigator.geolocation.watchPosition(onPos,e=>status('位置情報: '+e.message+'（音だけ記録します）',true),{enableHighAccuracy:true,maximumAge:0,timeout:15000});
  try{wake=await navigator.wakeLock?.request('screen');}catch(e){}
@@ -208,10 +236,65 @@ function drawS(){
  rows.forEach(r=>{g.fillStyle=r.m?'#ffd23f':'rgba(255,90,54,.55)';g.beginPath();g.arc(34+(W-44)*r.spd/s1,8+(H-28)*(1-(r.la-a0)/(a1-a0)),r.m?4:2.5,0,7);g.fill();});
 }
 
+// ---- スペクトル（リアルタイム） ----
+const FMIN=20,FMAX=10000,lx=(f,W)=>34+(W-38)*Math.log(f/FMIN)/Math.log(FMAX/FMIN);
+const db=p=>10*Math.log10(p+1e-15);
+function fLabel(f){return f>=1000?(f/1000).toFixed(f>=10000?0:1).replace('.0','')+'k':String(Math.round(f));}
+function drawF(){
+ const [g,W,H]=sizeCanvas($('cF'));g.font='11px system-ui';
+ const C=cal(),top=8,bot=H-20;
+ let mx=-200;if(specHold)for(let i=1;i<specHold.length;i++)mx=Math.max(mx,db(specHold[i]));
+ const y1=specHold?Math.ceil((mx+C)/10)*10:100,y0=y1-70,yv=v=>top+(bot-top)*(1-(v-y0)/(y1-y0));
+ g.strokeStyle='#2c3034';g.fillStyle='#9aa3ab';g.lineWidth=1;
+ for(let v=y0;v<=y1;v+=10){const y=yv(v);g.beginPath();g.moveTo(34,y);g.lineTo(W,y);g.stroke();if((v-y0)%20===0)g.fillText(v,4,y+4);}
+ g.textAlign='center';
+ for(const f of [20,50,100,200,500,1000,2000,5000,10000]){const x=lx(f,W);g.beginPath();g.moveTo(x,top);g.lineTo(x,bot);g.stroke();if(W>400||![20,10000].includes(f))g.fillText(fLabel(f),Math.min(Math.max(x,40),W-14),H-5);}
+ g.textAlign='left';
+ if(!specEma||!ctx){g.fillText('記録開始で表示されます',44,H/2);return;}
+ const hz=ctx.sampleRate/an.fftSize;
+ const curve=(arr,col,w)=>{const px=new Map();
+  for(let i=1;i<arr.length;i++){const f=i*hz;if(f<FMIN||f>FMAX)continue;const x=Math.round(lx(f,W));const v=db(arr[i])+C;if(!px.has(x)||px.get(x)<v)px.set(x,v);}
+  g.strokeStyle=col;g.lineWidth=w;g.beginPath();let first=true;for(const [x,v] of px){const y=Math.min(bot,yv(v));first?g.moveTo(x,y):g.lineTo(x,y);first=false;}g.stroke();};
+ curve(specHold,'rgba(255,210,63,.7)',1);curve(specEma,'#ff5a36',2);
+ // 強い周波数（局所最大・1/3オクターブ以上離れたもの上位3つ）
+ const cand=[];for(let i=3;i<specEma.length-3;i++){const f=i*hz;if(f<FMIN||f>5000)continue;const p=specEma[i];
+  if(p>specEma[i-1]&&p>=specEma[i+1]&&p>specEma[i-2]&&p>=specEma[i+2])cand.push([f,db(p)+C]);}
+ cand.sort((a,b)=>b[1]-a[1]);const pk=[];for(const c of cand){if(pk.every(q=>Math.abs(Math.log2(c[0]/q[0]))>1/3))pk.push(c);if(pk.length===3)break;}
+ g.fillStyle='#fff';g.textAlign='center';pk.forEach(([f,v])=>{const x=lx(f,W);g.beginPath();g.arc(x,yv(v),3,0,7);g.fill();g.fillText(Math.round(f)+'Hz',Math.min(Math.max(x,50),W-24),Math.max(top+10,yv(v)-7));});g.textAlign='left';
+ $('pkList').textContent='強い周波数: '+(pk.length?pk.map(([f,v])=>`${Math.round(f)} Hz（${v.toFixed(0)} dB）`).join('、 '):'--');
+}
+$('hold').onclick=()=>{if(specHold)specHold.fill(0);drawF();};
+
+// ---- スペクトログラム（1/3オクターブ） ----
+const CMAP=[[17,19,21],[55,30,105],[170,40,95],[255,90,54],[255,210,63],[255,255,225]];
+function cmap(t){t=Math.max(0,Math.min(1,t))*(CMAP.length-1);const i=Math.min(CMAP.length-2,Math.floor(t)),u=t-i,a=CMAP[i],b=CMAP[i+1];
+ return `rgb(${a.map((v,k)=>Math.round(v+(b[k]-v)*u)).join(',')})`;}
+function drawG(){
+ const [g,W,H]=sizeCanvas($('cG'));g.font='11px system-ui';g.fillStyle='#9aa3ab';
+ const L=34,top=6,bot=H-6,nb=OCT.length,bh=(bot-top)/nb;
+ const all=session?session.rows.filter(r=>r.oct):[];
+ const rows=running?all.slice(-120):all;
+ $('sgInfo').textContent=rows.length?`（${rows.length}秒）`:'';
+ [1,3,6,9,13,16,19,22,25].forEach(b=>g.fillText(OCTL[b],2,bot-bh*(b+.5)+4));
+ if(!rows.length){g.fillText(session&&session.rows.length?'この記録にはスペクトルがありません（旧バージョン）':'記録開始で表示されます',L+10,H/2);return;}
+ const vals=rows.flatMap(r=>r.oct).filter(isFinite).sort((a,b)=>a-b);
+ const vmax=vals[Math.floor(vals.length*.99)],vmin=vmax-45;
+ const n=running?120:rows.length,cw=(W-L)/n,step=Math.max(1,Math.ceil(n/(W-L)));
+ const x0=L+(running?(120-rows.length)*cw:0);
+ for(let i=0;i<rows.length;i+=step){const grp=rows.slice(i,i+step);
+  for(let b=0;b<nb;b++){const v=Math.max(...grp.map(r=>r.oct[b]));g.fillStyle=cmap((v-vmin)/(vmax-vmin));
+   g.fillRect(x0+i*cw,bot-bh*(b+1),cw*step+.6,bh+.6);}}
+ const sp=rows.map(r=>r.spd).filter(v=>v!=null);
+ if(sp.length){const s1=Math.max(20,Math.ceil(Math.max(...sp)/20)*20);g.strokeStyle='#3fa9f5';g.lineWidth=1.5;g.beginPath();let on=false;
+  rows.forEach((r,i)=>{if(r.spd==null){on=false;return;}const x=x0+(i+.5)*cw,y=bot-(bot-top)*r.spd/s1;on?g.lineTo(x,y):g.moveTo(x,y);on=true;});g.stroke();
+  g.fillStyle='#3fa9f5';g.textAlign='right';g.fillText(s1+'km/h',W-3,top+11);g.textAlign='left';}
+ g.fillStyle='#ffd23f';rows.forEach((r,i)=>{if(r.m)g.fillRect(x0+i*cw,top,Math.max(2,cw),bot-top);});
+}
+
 function toCSV(s){
- const h=['時刻','緯度','経度','GPS精度m','速度kmh','方位','dBA_Leq','dBA_max','dBZ','卓越周波数Hz',...BANDS.map(b=>b[0].split(' ')[0]),'マーク'];
+ const h=['時刻','緯度','経度','GPS精度m','速度kmh','方位','dBA_Leq','dBA_max','dBZ','卓越周波数Hz',...BANDS.map(b=>b[0].split(' ')[0]),'マーク',...OCTL.map(l=>l+'Hz')];
  const iso=t=>{const d=new Date(t),p=n=>String(n).padStart(2,'0');return `${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;};
- const lines=s.rows.map(r=>[iso(r.t),fmt(r.lat,6),fmt(r.lon,6),fmt(r.acc,0),fmt(r.spd,1),fmt(r.hdg,0),fmt(r.la),fmt(r.mx),fmt(r.lz),Math.round(r.pkf),...r.bands.map(v=>fmt(v)),r.m].join(','));
+ const lines=s.rows.map(r=>[iso(r.t),fmt(r.lat,6),fmt(r.lon,6),fmt(r.acc,0),fmt(r.spd,1),fmt(r.hdg,0),fmt(r.la),fmt(r.mx),fmt(r.lz),Math.round(r.pkf),...r.bands.map(v=>fmt(v)),r.m,...(r.oct||[]).map(v=>fmt(v))].join(','));
  return '﻿'+`# メモ: ${(s.memo||'').replace(/[\r\n,]/g,' ')} / 校正 ${s.cal}dB\n`+h.join(',')+'\n'+lines.join('\n')+'\n';
 }
 async function shareBlob(blob,name){
@@ -233,12 +316,12 @@ const del={};
 $('list').onclick=e=>{const b=e.target.closest('button');if(!b)return;const d=b.dataset;
  if(d.csv){const s=load(d.csv);shareBlob(new Blob([toCSV(s)],{type:'text/csv'}),`ls460_${d.csv}.csv`);}
  if(d.aud){const bl=audioStore[d.aud];shareBlob(bl,`ls460_${d.aud}.${/webm/.test(bl.type)?'webm':'m4a'}`);}
- if(d.view&&!running){session=load(d.view);drawT();drawS();status('過去の記録を表示中');}
+ if(d.view&&!running){session=load(d.view);drawT();drawS();drawG();status('過去の記録を表示中');}
  if(d.del){if(del[d.del]){localStorage.removeItem(KEY+d.del);renderList();}else{del[d.del]=1;b.textContent='本当に？';setTimeout(()=>{delete del[d.del];renderList();},3000);}}
 };
 $('cal').onchange=()=>{try{localStorage.setItem('ls460cal',$('cal').value);}catch(e){}};
 try{const c=localStorage.getItem('ls460cal');if(c)$('cal').value=c;}catch(e){}
-new ResizeObserver(()=>{drawT();drawS();}).observe($('cT'));
+const ro=new ResizeObserver(()=>{drawT();drawS();drawF();drawG();});ro.observe($('cT'));
 renderList();
 if(!window.isSecureContext)status('注意: https で開かないとマイクと GPS が使えません。',true);
 }
