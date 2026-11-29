@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="騒音ロガー">
+<title>車内騒音ロガー</title>
+<style>
+:root{color-scheme:dark;--bg:#111315;--panel:#1c1f22;--line:#2c3034;--ink:#eef0f2;--dim:#9aa3ab;--acc:#ff5a36;--spd:#3fa9f5;--ok:#35c27a}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 -apple-system,"Hiragino Sans",system-ui,sans-serif;
+ padding:env(safe-area-inset-top) max(14px,env(safe-area-inset-right)) calc(20px + env(safe-area-inset-bottom)) max(14px,env(safe-area-inset-left));overflow-x:clip}
+h1{font-size:20px;margin:14px 0 10px}
+.big{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:12px}
+.lab{color:var(--dim);font-size:13px}
+.val{font-size:clamp(40px,13vw,64px);font-weight:700;line-height:1.05;font-variant-numeric:tabular-nums}
+.val small{font-size:16px;font-weight:500;color:var(--dim);margin-left:4px}
+#db{color:var(--acc)}#spd{color:var(--spd)}
+.row{display:flex;gap:10px;flex-wrap:wrap;margin:10px 0}
+.mini{flex:1 1 30%;font-variant-numeric:tabular-nums}
+.mini b{display:block;font-size:20px}
+button{font:inherit;font-weight:600;min-height:48px;border-radius:12px;border:1px solid var(--line);background:var(--panel);color:var(--ink);padding:0 16px;flex:1 1 auto}
+button:focus-visible{outline:3px solid var(--spd);outline-offset:2px}
+#go{background:var(--ok);color:#06210f;border:0;font-size:18px}
+#go.on{background:var(--acc);color:#fff}
+#mark{background:#ffd23f;color:#2a2200;border:0}
+button:disabled{opacity:.4}
+.bands{display:grid;gap:6px;margin-top:6px}
+.band{display:grid;grid-template-columns:minmax(0,10.5em) 1fr 2.6em;align-items:center;gap:8px;font-size:13px}
+.bar{height:12px;background:var(--line);border-radius:6px;overflow:hidden}
+.bar i{display:block;height:100%;background:var(--acc);width:0}
+.band span:last-child{text-align:right;font-variant-numeric:tabular-nums}
+.fig{position:relative;height:180px;margin-top:6px}
+.fig canvas{position:absolute;inset:0;width:100%;height:100%}
+#status{font-size:13px;color:var(--dim);margin:6px 0;min-height:1.4em}
+#status.err{color:#ff8b73}
+label{display:flex;align-items:center;gap:8px;font-size:15px;min-height:40px}
+input[type=number],input[type=text]{font:inherit;font-size:16px;background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:8px;width:6em}
+input[type=text]{flex:1;width:auto}
+input[type=checkbox]{width:22px;height:22px}
+details{margin-top:12px}summary{font-weight:600;min-height:40px;display:flex;align-items:center}
+.sess{display:flex;gap:8px;align-items:center;border-top:1px solid var(--line);padding:8px 0;flex-wrap:wrap}
+.sess div{flex:1 1 60%;font-size:14px}
+.sess button{min-height:40px;flex:0 0 auto;font-size:14px;padding:0 12px}
+.note{font-size:13px;color:var(--dim)}
+</style>
+</head>
+<body>
+<h1>車内騒音ロガー <span class="note">GPS・速度・音</span></h1>
+
+<div class="big">
+ <div class="card"><div class="lab">騒音 dB(A)<span id="calLab"></span></div><div class="val" id="db">--</div></div>
+ <div class="card"><div class="lab">速度</div><div class="val" id="spd">--<small>km/h</small></div></div>
+</div>
+
+<div class="row">
+ <div class="card mini"><span class="lab">dB(Z) 非補正</span><b id="dbz">--</b></div>
+ <div class="card mini"><span class="lab">卓越周波数</span><b id="peak">--</b></div>
+ <div class="card mini"><span class="lab">GPS精度</span><b id="acc">--</b></div>
+</div>
+
+<div class="row">
+ <button id="go">記録開始</button>
+ <button id="mark" disabled>異音！マーク</button>
+</div>
+<div id="status">「記録開始」を押すとマイクと位置情報の許可を求めます。</div>
+
+<div class="card">
+ <div class="lab">帯域別レベル（音の種類の目安）</div>
+ <div class="bands" id="bands"></div>
+</div>
+
+<div class="card" style="margin-top:10px">
+ <div class="lab"><span style="color:var(--acc)">■</span> dB(A) と <span style="color:var(--spd)">■</span> 速度（直近5分）</div>
+ <div class="fig"><canvas id="cT"></canvas></div>
+</div>
+<div class="card" style="margin-top:10px">
+ <div class="lab">速度 × dB(A)（この記録の全点・黄色はマーク）</div>
+ <div class="fig"><canvas id="cS"></canvas></div>
+</div>
+
+<details>
+ <summary>設定</summary>
+ <label>メモ（路面・タイヤ・窓など）<input type="text" id="memo" placeholder="例: 高速 新東名 窓閉め 冬タイヤ"></label>
+ <label>校正オフセット <input type="number" id="cal" step="0.5" value="0"> dB</label>
+ <p class="note">表示値 = マイク入力(dBFS) + 100 + オフセット。騒音計アプリ等と同じ場所で比べて合わせると絶対値に近づきます。比較（速度ごと・修理前後）だけなら 0 のままで構いません。</p>
+ <label><input type="checkbox" id="rec"> 音声も録音する（終了時に保存）</label>
+</details>
+
+<details open>
+ <summary>保存した記録</summary>
+ <div id="list"></div>
+ <p class="note">CSV の列: 時刻, 緯度, 経度, GPS精度m, 速度km/h, 方位, dB(A) Leq, dB(A)最大, dB(Z), 卓越周波数Hz, 帯域4つ, マーク。1秒ごとに1行。記録はこの端末のブラウザ内に保存されます。</p>
+</details>
+
+<script>
+{
+const $=id=>document.getElementById(id);
+const BANDS=[["〜200Hz こもり・ロード",20,200],["200〜1kHz タイヤ・路面",200,1000],["1k〜4kHz 風切り",1000,4000],["4kHz〜 高音",4000,20000]];
+$('bands').innerHTML=BANDS.map((b,i)=>`<div class="band"><span>${b[0]}</span><div class="bar"><i id="b${i}"></i></div><span id="bv${i}">--</span></div>`).join('');
+
+let ctx,an,stream,timer,secTimer,watchId,wake,mr,chunks=[];
+let running=false,session=null,acc1s=[],lastPos=null,prevFix=null,markFlag=false;
+const KEY='ls460log_';
+
+function aW(f){const f2=f*f;const r=(12194**2*f2*f2)/((f2+20.6**2)*Math.sqrt((f2+107.7**2)*(f2+737.9**2))*(f2+12194**2));return r*r*10**(2/10);} // power weight
+const cal=()=>100+(parseFloat($('cal').value)||0);
+const fmt=(v,d=1)=>v==null||!isFinite(v)?'':(+v).toFixed(d);
+function status(t,err){$('status').textContent=t;$('status').className=err?'err':'';}
+
+let wA,fbuf,tbuf;
+function analyse(){
+ an.getFloatTimeDomainData(tbuf);
+ let s=0;for(let i=0;i<tbuf.length;i++)s+=tbuf[i]*tbuf[i];
+ const ms=s/tbuf.length;if(ms<=0)return;
+ an.getFloatFrequencyData(fbuf);
+ let tot=0,wt=0,pk=0,pkf=0;const bp=[0,0,0,0];const hz=ctx.sampleRate/an.fftSize;
+ for(let i=1;i<fbuf.length;i++){const f=i*hz;if(f<20)continue;const p=10**(fbuf[i]/10);tot+=p;wt+=p*wA[i];
+  if(p>pk){pk=p;pkf=f;}for(let b=0;b<4;b++)if(f>=BANDS[b][1]&&f<BANDS[b][2])bp[b]+=p;}
+ if(tot<=0)return;
+ const z=10*Math.log10(ms);
+ acc1s.push({z,a:z+10*Math.log10(wt/tot),pkf,bp:bp.map(p=>z+10*Math.log10(p/tot+1e-12))});
+}
+function energyAvg(arr){return 10*Math.log10(arr.reduce((s,v)=>s+10**(v/10),0)/arr.length);}
+
+function hav(a,b){const R=6371000,t=Math.PI/180,dl=(b.lat-a.lat)*t,dn=(b.lon-a.lon)*t;
+ const h=Math.sin(dl/2)**2+Math.cos(a.lat*t)*Math.cos(b.lat*t)*Math.sin(dn/2)**2;return 2*R*Math.asin(Math.sqrt(h));}
+function onPos(p){const c=p.coords;let sp=c.speed!=null&&c.speed>=0?c.speed*3.6:null;
+ const fix={lat:c.latitude,lon:c.longitude,t:p.timestamp};
+ if(sp==null&&prevFix&&fix.t>prevFix.t)sp=hav(prevFix,fix)/((fix.t-prevFix.t)/1000)*3.6;
+ prevFix=fix;lastPos={lat:c.latitude,lon:c.longitude,acc:c.accuracy,spd:sp,hdg:c.heading,t:p.timestamp};}
+
+function tick(){
+ if(!acc1s.length)return;
+ const C=cal(),A=acc1s.map(x=>x.a),Z=acc1s.map(x=>x.z);
+ const la=energyAvg(A)+C,mx=Math.max(...A)+C,lz=energyAvg(Z)+C;
+ const pkf=acc1s.map(x=>x.pkf).sort((a,b)=>a-b)[acc1s.length>>1];
+ const bands=[0,1,2,3].map(b=>energyAvg(acc1s.map(x=>x.bp[b]))+C);acc1s=[];
+ const fresh=lastPos&&Date.now()-lastPos.t<5000?lastPos:null;
+ const r={t:Date.now(),lat:fresh?.lat,lon:fresh?.lon,acc:fresh?.acc,spd:fresh?.spd,hdg:fresh?.hdg,la,mx,lz,pkf,bands,m:markFlag?1:0};
+ markFlag=false;session.rows.push(r);
+ $('db').textContent=fmt(la);$('dbz').textContent=fmt(lz);$('peak').textContent=Math.round(pkf)+' Hz';
+ $('spd').innerHTML=(fresh&&fresh.spd!=null?fmt(fresh.spd,0):'--')+'<small>km/h</small>';
+ $('acc').textContent=fresh?Math.round(fresh.acc)+' m':'待機中';
+ bands.forEach((v,i)=>{$('b'+i).style.width=Math.max(0,Math.min(100,(v-30)/70*100))+'%';$('bv'+i).textContent=fmt(v,0);});
+ drawT();drawS();
+ if(session.rows.length%10===0)save();
+}
+
+function save(){try{localStorage.setItem(KEY+session.id,JSON.stringify(session));}catch(e){status('保存領域がいっぱいです。古い記録を削除してください。',true);}}
+
+async function start(){
+ status('許可を確認中…');
+ try{
+  stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}});
+ }catch(e){status('マイクを使えません: '+e.message+'（Safari の設定でマイクを許可し、https で開いてください）',true);return;}
+ ctx=new (window.AudioContext||window.webkitAudioContext)();await ctx.resume();
+ an=ctx.createAnalyser();an.fftSize=8192;an.smoothingTimeConstant=0;
+ ctx.createMediaStreamSource(stream).connect(an);
+ fbuf=new Float32Array(an.frequencyBinCount);tbuf=new Float32Array(an.fftSize);
+ wA=new Float32Array(an.frequencyBinCount);for(let i=1;i<wA.length;i++)wA[i]=aW(i*ctx.sampleRate/an.fftSize);
+ if('geolocation' in navigator)watchId=navigator.geolocation.watchPosition(onPos,e=>status('位置情報: '+e.message+'（音だけ記録します）',true),{enableHighAccuracy:true,maximumAge:0,timeout:15000});
+ try{wake=await navigator.wakeLock?.request('screen');}catch(e){}
+ if($('rec').checked&&window.MediaRecorder){try{chunks=[];mr=new MediaRecorder(stream);mr.ondataavailable=e=>e.data.size&&chunks.push(e.data);mr.start(1000);}catch(e){mr=null;}}
+ session={id:Date.now(),memo:$('memo').value,cal:parseFloat($('cal').value)||0,rows:[]};
+ timer=setInterval(analyse,100);secTimer=setInterval(tick,1000);
+ running=true;$('go').textContent='記録停止';$('go').classList.add('on');$('mark').disabled=false;
+ status('記録中。画面を消したりアプリを切り替えると記録が止まります。');
+}
+function stop(){
+ clearInterval(timer);clearInterval(secTimer);
+ if(watchId!=null)navigator.geolocation.clearWatch(watchId);watchId=null;
+ try{wake?.release();}catch(e){}wake=null;
+ const finish=()=>{stream?.getTracks().forEach(t=>t.stop());ctx?.close();};
+ if(mr&&mr.state!=='inactive'){const id=session.id;mr.onstop=()=>{const b=new Blob(chunks,{type:mr.mimeType||'audio/mp4'});audioStore[id]=b;finish();renderList();status('停止しました。音声は下の「音声」から保存できます（ページを閉じると消えます）。');};mr.stop();}
+ else finish();
+ running=false;$('go').textContent='記録開始';$('go').classList.remove('on');$('mark').disabled=true;
+ if(session.rows.length)save();renderList();
+ status(`停止しました（${session.rows.length}秒分）。`);
+}
+const audioStore={};
+$('go').onclick=()=>running?stop():start();
+$('mark').onclick=()=>{markFlag=true;status('マークしました: '+new Date().toLocaleTimeString());};
+document.addEventListener('visibilitychange',()=>{if(document.hidden&&running)status('バックグラウンドでは記録が止まることがあります。画面を表示したままにしてください。',true);});
+
+function sizeCanvas(c){const r=c.getBoundingClientRect(),d=devicePixelRatio||1;c.width=r.width*d;c.height=r.height*d;const g=c.getContext('2d');g.setTransform(d,0,0,d,0,0);return [g,r.width,r.height];}
+function axes(g,W,H){g.strokeStyle='#2c3034';g.lineWidth=1;for(let i=0;i<=4;i++){const y=8+(H-28)*i/4;g.beginPath();g.moveTo(34,y);g.lineTo(W,y);g.stroke();}g.fillStyle='#9aa3ab';g.font='11px system-ui';}
+function rng(v){const f=v.filter(x=>x!=null&&isFinite(x));if(!f.length)return[0,1];let a=Math.min(...f),b=Math.max(...f);if(b-a<10){const m=(a+b)/2;a=m-5;b=m+5;}return[Math.floor(a),Math.ceil(b)];}
+function drawT(){
+ const [g,W,H]=sizeCanvas($('cT'));axes(g,W,H);if(!session)return;
+ const rows=session.rows.slice(-300);if(rows.length<2)return;
+ const [a0,a1]=rng(rows.map(r=>r.la));const s1=Math.max(20,Math.ceil(Math.max(0,...rows.map(r=>r.spd||0))/20)*20);
+ g.fillText(a1+'dB',0,14);g.fillText(a0+'dB',0,H-18);g.fillStyle='#3fa9f5';g.textAlign='right';g.fillText(s1+'km/h',W-2,20);g.textAlign='left';
+ const x=i=>34+(W-38)*i/299+(300-rows.length)*(W-38)/299,ya=v=>8+(H-28)*(1-(v-a0)/(a1-a0)),ys=v=>8+(H-28)*(1-v/s1);
+ const line=(f,col)=>{g.strokeStyle=col;g.lineWidth=2;g.beginPath();let on=false;rows.forEach((r,i)=>{const v=f(r);if(v==null){on=false;return;}on?g.lineTo(x(i),v):g.moveTo(x(i),v);on=true;});g.stroke();};
+ line(r=>r.spd==null?null:ys(r.spd),'#3fa9f5');line(r=>ya(r.la),'#ff5a36');
+ g.fillStyle='#ffd23f';rows.forEach((r,i)=>{if(r.m)g.fillRect(x(i)-1,8,3,H-28);});
+}
+function drawS(){
+ const [g,W,H]=sizeCanvas($('cS'));axes(g,W,H);if(!session)return;
+ const rows=session.rows.filter(r=>r.spd!=null);if(!rows.length){g.fillText('速度データ待ち',40,H/2);return;}
+ const [a0,a1]=rng(rows.map(r=>r.la));const s1=Math.max(20,Math.ceil(Math.max(...rows.map(r=>r.spd))/20)*20);
+ g.fillText(a1+'dB',0,14);g.fillText(a0+'dB',0,H-18);
+ for(let s=0;s<=s1;s+=20){g.fillText(s,Math.min(34+(W-44)*s/s1,W-22),H-4);}
+ rows.forEach(r=>{g.fillStyle=r.m?'#ffd23f':'rgba(255,90,54,.55)';g.beginPath();g.arc(34+(W-44)*r.spd/s1,8+(H-28)*(1-(r.la-a0)/(a1-a0)),r.m?4:2.5,0,7);g.fill();});
+}
+
+function toCSV(s){
+ const h=['時刻','緯度','経度','GPS精度m','速度kmh','方位','dBA_Leq','dBA_max','dBZ','卓越周波数Hz',...BANDS.map(b=>b[0].split(' ')[0]),'マーク'];
+ const iso=t=>{const d=new Date(t),p=n=>String(n).padStart(2,'0');return `${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;};
+ const lines=s.rows.map(r=>[iso(r.t),fmt(r.lat,6),fmt(r.lon,6),fmt(r.acc,0),fmt(r.spd,1),fmt(r.hdg,0),fmt(r.la),fmt(r.mx),fmt(r.lz),Math.round(r.pkf),...r.bands.map(v=>fmt(v)),r.m].join(','));
+ return '﻿'+`# メモ: ${(s.memo||'').replace(/[\r\n,]/g,' ')} / 校正 ${s.cal}dB\n`+h.join(',')+'\n'+lines.join('\n')+'\n';
+}
+async function shareBlob(blob,name){
+ const f=new File([blob],name,{type:blob.type});
+ if(navigator.canShare&&navigator.canShare({files:[f]})){try{await navigator.share({files:[f]});return;}catch(e){if(e.name==='AbortError')return;}}
+ const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;document.body.appendChild(a);a.click();a.remove();
+}
+function load(id){try{return JSON.parse(localStorage.getItem(KEY+id));}catch(e){return null;}}
+function ids(){const o=[];try{for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i);if(k.startsWith(KEY))o.push(+k.slice(KEY.length));}}catch(e){}return o.sort((a,b)=>b-a);}
+function esc(t){return String(t).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+function renderList(){
+ const L=ids();if(!L.length){$('list').innerHTML='<p class="note">まだ記録はありません。</p>';return;}
+ $('list').innerHTML=L.map(id=>{const s=load(id);if(!s)return'';const n=s.rows.length;
+  const avg=n?fmt(energyAvg(s.rows.map(r=>r.la)),1):'--';
+  return `<div class="sess"><div>${esc(new Date(id).toLocaleString())}<br><span class="note">${n}秒・平均${avg}dB(A) ${esc(s.memo||'')}</span></div>
+  <button data-csv="${id}">CSV</button>${audioStore[id]?`<button data-aud="${id}">音声</button>`:''}<button data-view="${id}">表示</button><button data-del="${id}">削除</button></div>`;}).join('');
+}
+const del={};
+$('list').onclick=e=>{const b=e.target.closest('button');if(!b)return;const d=b.dataset;
+ if(d.csv){const s=load(d.csv);shareBlob(new Blob([toCSV(s)],{type:'text/csv'}),`ls460_${d.csv}.csv`);}
+ if(d.aud){const bl=audioStore[d.aud];shareBlob(bl,`ls460_${d.aud}.${/webm/.test(bl.type)?'webm':'m4a'}`);}
+ if(d.view&&!running){session=load(d.view);drawT();drawS();status('過去の記録を表示中');}
+ if(d.del){if(del[d.del]){localStorage.removeItem(KEY+d.del);renderList();}else{del[d.del]=1;b.textContent='本当に？';setTimeout(()=>{delete del[d.del];renderList();},3000);}}
+};
+$('cal').onchange=()=>{try{localStorage.setItem('ls460cal',$('cal').value);}catch(e){}};
+try{const c=localStorage.getItem('ls460cal');if(c)$('cal').value=c;}catch(e){}
+new ResizeObserver(()=>{drawT();drawS();}).observe($('cT'));
+renderList();
+if(!window.isSecureContext)status('注意: https で開かないとマイクと GPS が使えません。',true);
+}
+</script>
+</body>
+</html>
