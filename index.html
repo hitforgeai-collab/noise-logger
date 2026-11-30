@@ -72,8 +72,7 @@ button.sm{min-height:36px;flex:0 0 auto;font-size:13px;padding:0 12px}
 
 <div class="card" id="sendBox" hidden>
  <div class="lab" id="sendInfo"></div>
- <div class="row"><button id="sendBtn" style="background:var(--ok);color:#06210f;border:0">📎 CSVを添付して送る</button></div>
- <div class="row" style="margin-top:0"><button id="mailtoBtn">✉️ 宛先・件名入りで送る（要約のみ）</button><button id="sendClose" class="sm">閉じる</button></div>
+ <div class="row"><button id="sendBtn" style="background:var(--ok);color:#06210f;border:0">📎 CSVを添付して送る</button><button id="sendClose" class="sm">閉じる</button></div>
  <div class="note" id="sendNote"></div>
 </div>
 
@@ -124,7 +123,7 @@ button.sm{min-height:36px;flex:0 0 auto;font-size:13px;padding:0 12px}
 <script>
 {
 const $=id=>document.getElementById(id);
-const VERSION='v8';$('ver').textContent=VERSION;
+const VERSION='v9';$('ver').textContent=VERSION;
 // 起動時に最新版を確認し、新しければ自動で読み込み直す（iPhoneのキャッシュ対策）
 fetch('version.json?t='+Date.now(),{cache:'no-store'}).then(r=>r.ok?r.json():null).then(j=>{
  if(!j||!j.v||j.v===VERSION)return;
@@ -272,7 +271,7 @@ async function prepareSend2(id){
  pending={files,title,text};
  const mail=$('mail').value.trim();
  $('sendInfo').textContent=`件名: ${title}（CSV${aud.length?'＋音声'+aud.length+'件':''}）`;
- $('sendNote').textContent='📎：CSVが添付されます。iPhoneの制限で宛先と件名は入らないため、件名をコピーします（宛先は「hit」と打つと候補が出ます）。 ✉️：宛先・件名・要約が入ったメールが開きます（CSVは付きません）。';
+ $('sendNote').textContent='押すと件名がコピーされます。メールを選んだら件名欄に貼り付け、宛先は「hit」と打つと候補が出ます。';
 }
 $('sendBtn').onclick=async()=>{
  if(!pending)return;const mail=$('mail').value.trim();
@@ -286,8 +285,6 @@ $('sendBtn').onclick=async()=>{
  status('この環境では共有画面が使えないため、ファイルを保存しました',true);
 };
 $('sendClose').onclick=()=>{$('sendBox').hidden=true;};
-$('mailtoBtn').onclick=()=>{if(!pending)return;const to=$('mail').value.trim();
- location.href=`mailto:${to}?subject=${encodeURIComponent(pending.title)}&body=${encodeURIComponent(pending.text+'\n（CSVはアプリの「保存した記録」→「送る」→「📎 CSVを添付して送る」で送れます）')}`;};
 $('mail').onchange=()=>{try{localStorage.setItem('ls460mail',$('mail').value.trim());}catch(e){}};
 const DEFAULT_MAIL=['hitforge.ai','gmail.com'].join('@');
 $('mail').value=DEFAULT_MAIL;try{const m=localStorage.getItem('ls460mail');if(m)$('mail').value=m;}catch(e){}
