@@ -124,7 +124,15 @@ button.sm{min-height:36px;flex:0 0 auto;font-size:13px;padding:0 12px}
 <script>
 {
 const $=id=>document.getElementById(id);
-const VERSION='v7';$('ver').textContent=VERSION;
+const VERSION='v8';$('ver').textContent=VERSION;
+// 起動時に最新版を確認し、新しければ自動で読み込み直す（iPhoneのキャッシュ対策）
+fetch('version.json?t='+Date.now(),{cache:'no-store'}).then(r=>r.ok?r.json():null).then(j=>{
+ if(!j||!j.v||j.v===VERSION)return;
+ let tried='';try{tried=sessionStorage.getItem('ls460upd')||'';}catch(e){}
+ if(tried===j.v){status('新しい版 '+j.v+' があります。「設定」→「アプリを最新版に更新」を押してください。',true);return;}
+ try{sessionStorage.setItem('ls460upd',j.v);}catch(e){}
+ if(!running)location.replace(location.pathname+'?v='+j.v+'-'+Date.now());
+}).catch(()=>{});
 $('upd').onclick=()=>{location.href=location.pathname+'?v='+Date.now();};
 const BANDS=[["〜200Hz こもり・ロード",20,200],["200〜1kHz タイヤ・路面",200,1000],["1k〜4kHz 風切り",1000,4000],["4kHz〜 高音",4000,20000]];
 // ---- 走行モード ----
