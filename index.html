@@ -68,6 +68,7 @@ button.sm{min-height:36px;flex:0 0 auto;font-size:13px;padding:0 12px}
  <button id="go">記録開始</button>
 </div>
 <div class="modes" id="modes"></div>
+<div class="modes" id="acs"></div>
 <div id="status">「記録開始」を押すとマイクと位置情報の許可を求めます。</div>
 
 <div class="card" id="sendBox" hidden>
@@ -117,13 +118,13 @@ button.sm{min-height:36px;flex:0 0 auto;font-size:13px;padding:0 12px}
 <details open>
  <summary>保存した記録</summary>
  <div id="list"></div>
- <p class="note">CSV の列: 時刻, 緯度, 経度, GPS精度m, 速度km/h, 方位, dB(A) Leq, dB(A)最大, dB(Z), 卓越周波数Hz, 帯域4つ, マーク, 1/3オクターブ26帯域(25Hz〜8kHz), 音声メモのファイル名, パターンノイズdB(400〜800Hz), 走行モード。1秒ごとに1行。記録はこの端末のブラウザ内に保存されます。</p>
+ <p class="note">CSV の列: 時刻, 緯度, 経度, GPS精度m, 速度km/h, 方位, dB(A) Leq, dB(A)最大, dB(Z), 卓越周波数Hz, 帯域4つ, マーク, 1/3オクターブ26帯域(25Hz〜8kHz), 音声メモのファイル名, パターンノイズdB(400〜800Hz), 走行モード, エアコン。1秒ごとに1行。記録はこの端末のブラウザ内に保存されます。</p>
 </details>
 
 <script>
 {
 const $=id=>document.getElementById(id);
-const VERSION='v9';$('ver').textContent=VERSION;
+const VERSION='v10';$('ver').textContent=VERSION;
 // 起動時に最新版を確認し、新しければ自動で読み込み直す（iPhoneのキャッシュ対策）
 fetch('version.json?t='+Date.now(),{cache:'no-store'}).then(r=>r.ok?r.json():null).then(j=>{
  if(!j||!j.v||j.v===VERSION)return;
@@ -143,6 +144,13 @@ renderModes();
 $('modes').onclick=e=>{const b=e.target.closest('button');if(!b)return;const i=+b.dataset.mode;if(i===mode)return;mode=i;
  try{localStorage.setItem('ls460mode',i);}catch(e){}if(running)modeFlag=true;renderModes();status(`走行モード: ${MODES[i][0]}`+(running?'（記録に残しました）':''));};
 const modeCol=i=>i==null?'#555':MODES[i][1];
+// ---- エアコン ON/OFF ----
+const ACS=[['エアコン OFF','#9aa3ab'],['エアコン ON','#3fa9f5']];
+let ac=null;try{const a=localStorage.getItem('ls460ac');if(a!==null&&a!=='')ac=+a;}catch(e){}
+function renderAc(){$('acs').innerHTML=ACS.map((m,i)=>`<button data-ac="${i}" class="${ac===i?'sel':''}" style="${ac===i?'background:'+m[1]:'border-color:'+m[1]}">${m[0]}</button>`).join('');}
+renderAc();
+$('acs').onclick=e=>{const b=e.target.closest('button');if(!b)return;const i=+b.dataset.ac;if(i===ac)return;ac=i;
+ try{localStorage.setItem('ls460ac',i);}catch(e){}if(running)modeFlag=true;renderAc();status(ACS[i][0]+(running?'（記録に残しました）':''));};
 
 let ctx,an,stream,timer,secTimer,watchId,wake,mr,chunks=[];
 let running=false,session=null,acc1s=[],lastPos=null,prevFix=null,markFlag=false;
@@ -194,7 +202,7 @@ function tick(){
  specSum.fill(0);specN=0;
  const fresh=lastPos&&Date.now()-lastPos.t<5000?lastPos:null;
  const pat=Math.round(10*Math.log10([12,13,14,15].reduce((a,i)=>a+10**(oct[i]/10),0))*10)/10;
- const r={t:Date.now(),lat:fresh?.lat,lon:fresh?.lon,acc:fresh?.acc,spd:fresh?.spd,hdg:fresh?.hdg,la,mx,lz,pkf,bands,oct,pat,md:mode,m:(markFlag||modeFlag)?1:0};
+ const r={t:Date.now(),lat:fresh?.lat,lon:fresh?.lon,acc:fresh?.acc,spd:fresh?.spd,hdg:fresh?.hdg,la,mx,lz,pkf,bands,oct,pat,md:mode,ac,m:(markFlag||modeFlag)?1:0};
  markFlag=false;modeFlag=false;session.rows.push(r);
  $('spd').innerHTML=(fresh&&fresh.spd!=null?fmt(fresh.spd,0):'--')+'<small>km/h</small>';
  drawT();drawS();drawG();drawM();
@@ -264,10 +272,13 @@ async function prepareSend2(id){
  const dur=n>=60?`${Math.floor(n/60)}分${n%60?n%60+'秒':''}`:`${n}秒`;
  const patOf=r=>r.pat!=null?r.pat:(r.oct?10*Math.log10([12,13,14,15].reduce((a,i)=>a+10**(r.oct[i]/10),0)):null);
  const used=[...new Set(s.rows.map(r=>r.md).filter(v=>v!=null))];
- const title=`LS460騒音記録 ${when} ${dur} 最高${mx}km/h${s.memo?' '+s.memo:''}${used.length?' ['+used.map(i=>MODES[i][0]).join('/')+']':''}`;
+ const acU=[...new Set(s.rows.map(r=>r.ac).filter(v=>v!=null))];
+ const title=`LS460騒音記録 ${when} ${dur} 最高${mx}km/h${s.memo?' '+s.memo:''}${used.length?' ['+used.map(i=>MODES[i][0]).join('/')+']':''}${acU.length?' エアコン'+acU.map(v=>v?'ON':'OFF').join('/'):''}`;
  const stat=MODES.map((m,i)=>{const R=s.rows.filter(r=>r.md===i);if(!R.length)return'';const v=R.map(r=>r.spd).filter(x=>x!=null),pt=R.map(patOf).filter(x=>x!=null);
   return `・${m[0]}: ${R.length}秒 / 平均 ${v.length?(v.reduce((a,b)=>a+b,0)/v.length).toFixed(0):'--'} km/h / パターンノイズ ${pt.length?energyAvg(pt).toFixed(1):'--'} dB`;}).filter(Boolean).join('\n');
- const text=`${title}\nメモ: ${s.memo||'なし'}\n${dur} / 平均 ${avg} dB(A) / 最高速度 ${mx} km/h / モード切替 ${s.rows.filter(r=>r.m).length}回\n${stat?'\n走行モード別:\n'+stat+'\n':''}`;
+ const acStat=ACS.map((m,i)=>{const R=s.rows.filter(r=>r.ac===i);if(!R.length)return'';const v=R.map(r=>r.spd).filter(x=>x!=null),pt=R.map(patOf).filter(x=>x!=null);
+  return `・${m[0]}: ${R.length}秒 / 平均 ${v.length?(v.reduce((a,b)=>a+b,0)/v.length).toFixed(0):'--'} km/h / パターンノイズ ${pt.length?energyAvg(pt).toFixed(1):'--'} dB / dB(A) ${energyAvg(R.map(r=>r.la)).toFixed(1)}`;}).filter(Boolean).join('\n');
+ const text=`${title}\nメモ: ${s.memo||'なし'}\n${dur} / 平均 ${avg} dB(A) / 最高速度 ${mx} km/h / モード切替 ${s.rows.filter(r=>r.m).length}回\n${stat?'\n走行モード別:\n'+stat+'\n':''}${acStat?'\nエアコン別:\n'+acStat+'\n':''}`;
  pending={files,title,text};
  const mail=$('mail').value.trim();
  $('sendInfo').textContent=`件名: ${title}（CSV${aud.length?'＋音声'+aud.length+'件':''}）`;
@@ -390,9 +401,9 @@ function drawM(){
 }
 
 function toCSV(s){
- const h=['時刻','緯度','経度','GPS精度m','速度kmh','方位','dBA_Leq','dBA_max','dBZ','卓越周波数Hz',...BANDS.map(b=>b[0].split(' ')[0]),'マーク',...OCTL.map(l=>l+'Hz'),'音声メモ','パターンノイズdB','走行モード'];
+ const h=['時刻','緯度','経度','GPS精度m','速度kmh','方位','dBA_Leq','dBA_max','dBZ','卓越周波数Hz',...BANDS.map(b=>b[0].split(' ')[0]),'マーク',...OCTL.map(l=>l+'Hz'),'音声メモ','パターンノイズdB','走行モード','エアコン'];
  const iso=t=>{const d=new Date(t),p=n=>String(n).padStart(2,'0');return `${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;};
- const lines=s.rows.map(r=>[iso(r.t),fmt(r.lat,6),fmt(r.lon,6),fmt(r.acc,0),fmt(r.spd,1),fmt(r.hdg,0),fmt(r.la),fmt(r.mx),fmt(r.lz),Math.round(r.pkf),...r.bands.map(v=>fmt(v)),r.m,...(r.oct||OCT.map(()=>null)).map(v=>fmt(v)),r.v||'',fmt(r.pat),r.md!=null?MODES[r.md][0]:''].join(','));
+ const lines=s.rows.map(r=>[iso(r.t),fmt(r.lat,6),fmt(r.lon,6),fmt(r.acc,0),fmt(r.spd,1),fmt(r.hdg,0),fmt(r.la),fmt(r.mx),fmt(r.lz),Math.round(r.pkf),...r.bands.map(v=>fmt(v)),r.m,...(r.oct||OCT.map(()=>null)).map(v=>fmt(v)),r.v||'',fmt(r.pat),r.md!=null?MODES[r.md][0]:'',r.ac==null?'':(r.ac?'ON':'OFF')].join(','));
  return '﻿'+`# メモ: ${(s.memo||'').replace(/[\r\n,]/g,' ')} / 校正 ${s.cal}dB\n`+h.join(',')+'\n'+lines.join('\n')+'\n';
 }
 async function shareBlob(blob,name){
