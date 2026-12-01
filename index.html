@@ -22,6 +22,8 @@ h1{font-size:20px;margin:14px 0 10px}
 .modes{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:10px 0}
 .modes button{min-height:58px;font-size:17px;border-width:2px}
 .modes button.sel{color:#111;border-color:transparent}
+.modes.three{grid-template-columns:1fr 1fr 1fr}.modes.three button{font-size:15px}
+.vib{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin-top:6px;font-variant-numeric:tabular-nums}.vib b{display:block;font-size:20px}.vib span{font-size:11px;color:var(--dim)}
 .val{font-size:clamp(40px,13vw,64px);font-weight:700;line-height:1.05;font-variant-numeric:tabular-nums}
 .val small{font-size:16px;font-weight:500;color:var(--dim);margin-left:4px}
 #db{color:var(--acc)}#spd{color:var(--spd)}
@@ -69,6 +71,10 @@ button.sm{min-height:36px;flex:0 0 auto;font-size:13px;padding:0 12px}
 </div>
 <div class="modes" id="modes"></div>
 <div class="modes" id="acs"></div>
+<div class="lab" style="margin-top:4px">眠気</div>
+<div class="modes three" id="sleepy"></div>
+<div class="lab">頭痛</div>
+<div class="modes" id="head"></div>
 <div id="status">「記録開始」を押すとマイクと位置情報の許可を求めます。</div>
 
 <div class="card" id="sendBox" hidden>
@@ -81,6 +87,13 @@ button.sm{min-height:36px;flex:0 0 auto;font-size:13px;padding:0 12px}
  <div class="lab"><span style="color:var(--acc)">■</span> スペクトル（今）　<span class="hatch"></span> パターンノイズ帯 400〜800Hz</div>
  <div class="fig" style="height:220px"><canvas id="cF"></canvas></div>
  <div class="note" id="pkList">強い周波数: --</div>
+</div>
+
+<div class="card" style="margin-top:10px">
+ <div class="lab">座席の振動（iPhoneの加速度センサー・ホルダーに固定して使う）</div>
+ <div class="vib"><div><b id="vRms">--</b><span>全体 m/s²</span></div><div><b id="v14">--</b><span>1〜4Hz</span></div><div><b id="v48">--</b><span>4〜8Hz（眠気と関係）</span></div><div><b id="v820">--</b><span>8〜20Hz</span></div></div>
+ <div class="fig" style="height:120px"><canvas id="cV"></canvas></div>
+ <div class="note" id="vNote">記録開始で動きのセンサーの許可を求めます。</div>
 </div>
 
 <div class="card" style="margin-top:10px">
@@ -124,7 +137,7 @@ button.sm{min-height:36px;flex:0 0 auto;font-size:13px;padding:0 12px}
 <script>
 {
 const $=id=>document.getElementById(id);
-const VERSION='v12';$('ver').textContent=VERSION;
+const VERSION='v13';$('ver').textContent=VERSION;
 // 起動時に最新版を確認し、新しければ自動で読み込み直す（iPhoneのキャッシュ対策）
 fetch('version.json?t='+Date.now(),{cache:'no-store'}).then(r=>r.ok?r.json():null).then(j=>{
  if(!j||!j.v||j.v===VERSION)return;
@@ -149,6 +162,40 @@ const ACS=[['エアコン OFF','#9aa3ab'],['エアコン ON','#3fa9f5']];
 let ac=null;try{const a=localStorage.getItem('ls460ac');if(a!==null&&a!=='')ac=+a;}catch(e){}
 function renderAc(){$('acs').innerHTML=ACS.map((m,i)=>`<button data-ac="${i}" class="${ac===i?'sel':''}" style="${ac===i?'background:'+m[1]:'border-color:'+m[1]}">${m[0]}</button>`).join('');}
 renderAc();
+// ---- 眠気（3段階）と頭痛 ----
+const SLEEPY=[['眠くない','#35c27a'],['少し眠い','#ffd23f'],['眠い','#ff5a36']],HEAD=[['頭痛なし','#9aa3ab'],['頭痛あり','#ff4d6d']];
+let sleepy=null,head=null;
+function renderFeel(){
+ $('sleepy').innerHTML=SLEEPY.map((m,i)=>`<button data-sl="${i}" class="${sleepy===i?'sel':''}" style="${sleepy===i?'background:'+m[1]:'border-color:'+m[1]}">${m[0]}</button>`).join('');
+ $('head').innerHTML=HEAD.map((m,i)=>`<button data-hd="${i}" class="${head===i?'sel':''}" style="${head===i?'background:'+m[1]:'border-color:'+m[1]}">${m[0]}</button>`).join('');}
+renderFeel();
+function feelClick(kind,i){
+ if(kind==='sl')sleepy=i;else head=i;renderFeel();
+ const lab=kind==='sl'?SLEEPY[i][0]:HEAD[i][0],now=Date.now();
+ if(running){modeFlag=true;(session.feel=session.feel||[]).push({t:now,kind,v:i,phase:'運転中'});status(lab+'（記録しました）');return;}
+ // 記録前は「運転前」、停止後30分以内は直前の記録の「運転後」として残す
+ const last=ids()[0],ls=last?load(last):null,ended=ls&&ls.rows.length?ls.rows[ls.rows.length-1].t:0;
+ if(ls&&now-ended<30*60*1000){(ls.feel=ls.feel||[]).push({t:now,kind,v:i,phase:'運転後'});try{localStorage.setItem(KEY+ls.id,JSON.stringify(ls));}catch(e){}
+  status(lab+'（直前の記録に「運転後」として残しました）');if(!$('sendBox').hidden)prepareSend(ls.id);}
+ else{preFeel.push({t:now,kind,v:i,phase:'運転前'});status(lab+'（次の記録に「運転前」として残します）');}
+}
+let preFeel=[];
+$('sleepy').onclick=e=>{const b=e.target.closest('button');if(b)feelClick('sl',+b.dataset.sl);};
+$('head').onclick=e=>{const b=e.target.closest('button');if(b)feelClick('hd',+b.dataset.hd);};
+
+// ---- 振動（加速度センサー） ----
+let vibBuf=[],vibOn=false,vibHz=60,vibLast=null;
+function onMotion(e){const a=e.acceleration;let x,y,z;
+ if(a&&a.x!=null){x=a.x;y=a.y;z=a.z;}else{const g=e.accelerationIncludingGravity;if(!g)return;x=g.x;y=g.y;z=g.z;}
+ vibBuf.push([x||0,y||0,z||0]);if(vibBuf.length>512)vibBuf.splice(0,vibBuf.length-512);
+ if(e.interval)vibHz=Math.round(1000/(e.interval>1?e.interval:e.interval*1000));}
+function vibStats(){
+ const N=Math.min(128,vibBuf.length);if(N<32)return null;const B=vibBuf.slice(-N);
+ let tot=0;const bands=[0,0,0];
+ for(let ax=0;ax<3;ax++){const v=B.map(r=>r[ax]),m=v.reduce((a,b)=>a+b,0)/N;const w=v.map((x,i)=>(x-m)*(0.5-0.5*Math.cos(2*Math.PI*i/(N-1))));
+  for(let k=1;k<N/2;k++){let re=0,im=0;for(let n=0;n<N;n++){const ph=2*Math.PI*k*n/N;re+=w[n]*Math.cos(ph);im-=w[n]*Math.sin(ph);}
+   const p=(re*re+im*im)*2/(N*N*0.375),f=k*vibHz/N;tot+=p;if(f>=1&&f<4)bands[0]+=p;else if(f>=4&&f<8)bands[1]+=p;else if(f>=8&&f<20)bands[2]+=p;}}
+ const r=v=>Math.round(Math.sqrt(v)*1000)/1000;return {rms:r(tot),b:bands.map(r)};}
 $('acs').onclick=e=>{const b=e.target.closest('button');if(!b)return;const i=+b.dataset.ac;if(i===ac)return;ac=i;
  try{localStorage.setItem('ls460ac',i);}catch(e){}if(running)modeFlag=true;renderAc();status(ACS[i][0]+(running?'（記録に残しました）':''));};
 
@@ -203,14 +250,15 @@ function tick(){
  specSum.fill(0);specN=0;
  const fresh=lastPos&&Date.now()-lastPos.t<5000?lastPos:null;
  const pat=Math.round(10*Math.log10([12,13,14,15].reduce((a,i)=>a+10**(oct[i]/10),0))*10)/10;
- const r={t:Date.now(),lat:fresh?.lat,lon:fresh?.lon,acc:fresh?.acc,spd:fresh?.spd,hdg:fresh?.hdg,la,mx,lz,pkf,bands,oct,pat,md:mode,ac,m:(markFlag||modeFlag)?1:0};
+ const r={t:Date.now(),lat:fresh?.lat,lon:fresh?.lon,acc:fresh?.acc,spd:fresh?.spd,hdg:fresh?.hdg,la,mx,lz,pkf,bands,oct,pat,md:mode,ac,sl:sleepy,hd:head,vib:vibOn?vibStats():null,m:(markFlag||modeFlag)?1:0};
  markFlag=false;modeFlag=false;session.rows.push(r);
  $('spd').innerHTML=(fresh&&fresh.spd!=null?fmt(fresh.spd,0):'--')+'<small>km/h</small>';
  if(!bwChecked&&session.rows.length===6&&specEma){bwChecked=true;const hz=ctx.sampleRate/an.fftSize;let hi=0,mid=0;
   for(let i=1;i<specEma.length;i++){const f=i*hz;if(f>=7200&&f<7900)hi+=specEma[i];else if(f>=2000&&f<4000)mid+=specEma[i];}
   const r=10*Math.log10((hi+1e-30)/(mid+1e-30));session.mic.bwRatio=Math.round(r);
   if(r<-40){session.mic.low=true;status('⚠️ 7kHz より上の音がほとんど入っていません（通話品質で録音中）。アプリを完全に終了して開き直してください。',true);}}
- drawT();drawS();drawG();drawM();
+ if(r.vib){$('vRms').textContent=r.vib.rms.toFixed(3);$('v14').textContent=r.vib.b[0].toFixed(3);$('v48').textContent=r.vib.b[1].toFixed(3);$('v820').textContent=r.vib.b[2].toFixed(3);}
+ drawT();drawS();drawG();drawM();drawV();
  if(session.rows.length%10===0)save();
 }
 
@@ -218,6 +266,7 @@ function save(){try{localStorage.setItem(KEY+session.id,JSON.stringify(session))
 
 async function start(){
  status('許可を確認中…');
+ const motionP=(window.DeviceMotionEvent&&typeof DeviceMotionEvent.requestPermission==='function')?DeviceMotionEvent.requestPermission().catch(()=>'denied'):Promise.resolve('granted');
  try{
   stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}});
  }catch(e){status('マイクを使えません: '+e.message+'（Safari の設定でマイクを許可し、https で開いてください）',true);return;}
@@ -246,7 +295,8 @@ async function start(){
  if($('rec').checked&&window.MediaRecorder){try{chunks=[];mr=new MediaRecorder(stream);mr.ondataavailable=e=>e.data.size&&chunks.push(e.data);mr.start(1000);}catch(e){mr=null;}}
  const lowSR=(trackSR&&trackSR<32000)||ctx.sampleRate<32000;const btLike=/bluetooth|hands.?free|ハンズフリー|car|lexus|hfp/i.test(micLabel);
  bwChecked=false;
- session={id:Date.now(),memo:$('memo').value,cal:parseFloat($('cal').value)||0,rows:[],mic:{label:micLabel,sr:trackSR||ctx.sampleRate,ctxSR:ctx.sampleRate,car:btLike,low:lowSR}};
+ vibBuf=[];vibOn=false;try{const mp=await motionP;if(mp==='granted'&&window.DeviceMotionEvent){window.addEventListener('devicemotion',onMotion);vibOn=true;$('vNote').textContent='振動を記録中（iPhoneをホルダーに固定してください。手で持つと手の揺れが入ります）';}else $('vNote').textContent='動きのセンサーが許可されなかったため、振動は記録しません';}catch(e){}
+ session={id:Date.now(),feel:preFeel.splice(0),memo:$('memo').value,cal:parseFloat($('cal').value)||0,rows:[],mic:{label:micLabel,sr:trackSR||ctx.sampleRate,ctxSR:ctx.sampleRate,car:btLike,low:lowSR}};
  timer=setInterval(analyse,100);secTimer=setInterval(tick,1000);
  running=true;$('sendBox').hidden=true;$('go').textContent='記録停止';$('go').classList.add('on');
  const srTxt=`${Math.round((trackSR||ctx.sampleRate)/100)/10}kHz`;
@@ -265,7 +315,7 @@ const hhmmss=t=>{const d=new Date(t),p=n=>String(n).padStart(2,'0');return p(d.g
 
 function waitStop(rec){return new Promise(res=>{if(!rec||rec.state==='inactive')return res();const prev=rec.onstop;rec.onstop=async e=>{await prev?.(e);res();};rec.stop();});}
 async function stop(){
- clearInterval(timer);clearInterval(secTimer);
+ clearInterval(timer);clearInterval(secTimer);window.removeEventListener('devicemotion',onMotion);vibOn=false;
  if(watchId!=null)navigator.geolocation.clearWatch(watchId);watchId=null;
  try{wake?.release();}catch(e){}wake=null;
  running=false;$('go').textContent='記録開始';$('go').classList.remove('on');$('go').disabled=true;
@@ -302,7 +352,10 @@ async function prepareSend2(id){
   return `・${m[0]}: ${R.length}秒 / 平均 ${v.length?(v.reduce((a,b)=>a+b,0)/v.length).toFixed(0):'--'} km/h / パターンノイズ ${pt.length?energyAvg(pt).toFixed(1):'--'} dB`;}).filter(Boolean).join('\n');
  const acStat=ACS.map((m,i)=>{const R=s.rows.filter(r=>r.ac===i);if(!R.length)return'';const v=R.map(r=>r.spd).filter(x=>x!=null),pt=R.map(patOf).filter(x=>x!=null);
   return `・${m[0]}: ${R.length}秒 / 平均 ${v.length?(v.reduce((a,b)=>a+b,0)/v.length).toFixed(0):'--'} km/h / パターンノイズ ${pt.length?energyAvg(pt).toFixed(1):'--'} dB / dB(A) ${energyAvg(R.map(r=>r.la)).toFixed(1)}`;}).filter(Boolean).join('\n');
- const text=`${title}\nメモ: ${s.memo||'なし'}\n${dur} / 平均 ${avg} dB(A) / 最高速度 ${mx} km/h / モード切替 ${s.rows.filter(r=>r.m).length}回\n${stat?'\n走行モード別:\n'+stat+'\n':''}${acStat?'\nエアコン別:\n'+acStat+'\n':''}`;
+ const fl=(s.feel||[]).map(f=>`・${new Date(f.t).toLocaleTimeString().slice(0,5)} ${f.phase} ${f.kind==='sl'?SLEEPY[f.v][0]:HEAD[f.v][0]}`).join('\n');
+ const vb=s.rows.map(r=>r.vib).filter(Boolean),vavg=k=>vb.length?(vb.reduce((a,v)=>a+(k<0?v.rms:v.b[k])**2,0)/vb.length)**0.5:null;
+ const vibTxt=vb.length?`振動（全体${vavg(-1).toFixed(3)} / 1-4Hz ${vavg(0).toFixed(3)} / 4-8Hz ${vavg(1).toFixed(3)} / 8-20Hz ${vavg(2).toFixed(3)} m/s²）`:'';
+ const text=`${title}\nメモ: ${s.memo||'なし'}\n${dur} / 平均 ${avg} dB(A) / 最高速度 ${mx} km/h / モード切替 ${s.rows.filter(r=>r.m).length}回\n${stat?'\n走行モード別:\n'+stat+'\n':''}${acStat?'\nエアコン別:\n'+acStat+'\n':''}${fl?'\n眠気・頭痛:\n'+fl+'\n':''}${vibTxt?'\n'+vibTxt+'\n':''}`;
  pending={files,title,text};
  const mail=$('mail').value.trim();
  $('sendInfo').textContent=`件名: ${title}（CSV${aud.length?'＋音声'+aud.length+'件':''}）`;
@@ -403,6 +456,15 @@ function drawG(){
  rows.forEach((r,i)=>{if(r.md!=null){g.fillStyle=modeCol(r.md);g.fillRect(x0+i*cw,top,Math.max(1,cw)+.6,5);}if(r.m){g.fillStyle=r.md!=null?modeCol(r.md):'#ffd23f';g.fillRect(x0+i*cw,top,Math.max(1.5,Math.min(3,cw)),bot-top);}});
 }
 
+// ---- 振動グラフ（直近5分、4〜8Hz と全体） ----
+function drawV(){const [g,W,H]=sizeCanvas($('cV'));g.font='11px system-ui';g.fillStyle='#9aa3ab';
+ const rows=session?session.rows.slice(-300).filter(r=>r.vib):[];if(rows.length<2){g.fillText(session?'振動データなし':'記録開始で表示されます',12,H/2);return;}
+ const mx=Math.max(0.05,...rows.map(r=>r.vib.rms))*1.1,x=i=>34+(W-38)*i/(rows.length-1),y=v=>6+(H-22)*(1-v/mx);
+ g.strokeStyle='#2c3034';g.beginPath();g.moveTo(34,y(0));g.lineTo(W,y(0));g.stroke();g.fillText(mx.toFixed(2),0,12);g.fillText('0',20,y(0)+4);
+ const line=(f,col)=>{g.strokeStyle=col;g.lineWidth=1.8;g.beginPath();rows.forEach((r,i)=>i?g.lineTo(x(i),y(f(r))):g.moveTo(x(i),y(f(r))));g.stroke();};
+ line(r=>r.vib.rms,'#9aa3ab');line(r=>r.vib.b[1],'#ffd23f');
+ g.fillStyle='#ffd23f';g.fillText('4〜8Hz',W-48,14);g.fillStyle='#9aa3ab';g.fillText('全体',W-90,14);}
+
 // ---- 走行軌跡（色＝パターンノイズ） ----
 function heat(t){t=Math.max(0,Math.min(1,t));const A=[[47,111,159],[255,210,63],[255,90,54]];const k=t<.5?0:1,u=t<.5?t*2:(t-.5)*2,a=A[k],b=A[k+1];return `rgb(${a.map((v,j)=>Math.round(v+(b[j]-v)*u)).join(',')})`;}
 function drawM(){
@@ -425,9 +487,9 @@ function drawM(){
 }
 
 function toCSV(s){
- const h=['時刻','緯度','経度','GPS精度m','速度kmh','方位','dBA_Leq','dBA_max','dBZ','卓越周波数Hz',...BANDS.map(b=>b[0].split(' ')[0]),'マーク',...OCTL.map(l=>l+'Hz'),'音声メモ','パターンノイズdB','走行モード','エアコン'];
+ const h=['時刻','緯度','経度','GPS精度m','速度kmh','方位','dBA_Leq','dBA_max','dBZ','卓越周波数Hz',...BANDS.map(b=>b[0].split(' ')[0]),'マーク',...OCTL.map(l=>l+'Hz'),'音声メモ','パターンノイズdB','走行モード','エアコン','眠気','頭痛','振動RMS','振動1-4Hz','振動4-8Hz','振動8-20Hz'];
  const iso=t=>{const d=new Date(t),p=n=>String(n).padStart(2,'0');return `${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;};
- const lines=s.rows.map(r=>[iso(r.t),fmt(r.lat,6),fmt(r.lon,6),fmt(r.acc,0),fmt(r.spd,1),fmt(r.hdg,0),fmt(r.la),fmt(r.mx),fmt(r.lz),Math.round(r.pkf),...r.bands.map(v=>fmt(v)),r.m,...(r.oct||OCT.map(()=>null)).map(v=>fmt(v)),r.v||'',fmt(r.pat),r.md!=null?MODES[r.md][0]:'',r.ac==null?'':(r.ac?'ON':'OFF')].join(','));
+ const lines=s.rows.map(r=>[iso(r.t),fmt(r.lat,6),fmt(r.lon,6),fmt(r.acc,0),fmt(r.spd,1),fmt(r.hdg,0),fmt(r.la),fmt(r.mx),fmt(r.lz),Math.round(r.pkf),...r.bands.map(v=>fmt(v)),r.m,...(r.oct||OCT.map(()=>null)).map(v=>fmt(v)),r.v||'',fmt(r.pat),r.md!=null?MODES[r.md][0]:'',r.ac==null?'':(r.ac?'ON':'OFF'),r.sl==null?'':SLEEPY[r.sl][0],r.hd==null?'':HEAD[r.hd][0],r.vib?r.vib.rms:'',r.vib?r.vib.b[0]:'',r.vib?r.vib.b[1]:'',r.vib?r.vib.b[2]:''].join(','));
  return '﻿'+`# メモ: ${(s.memo||'').replace(/[\r\n,]/g,' ')} / 校正 ${s.cal}dB / マイク: ${(s.mic?.label||'不明').replace(/[\r\n,]/g,' ')} ${s.mic?Math.round(s.mic.sr)+'Hz':''}${s.mic?.car?' 車ハンズフリー':''}${s.mic?.low?' 通話品質(帯域制限)':''}${s.mic?.bwRatio!=null?' 高域比'+s.mic.bwRatio+'dB':''}\n`+h.join(',')+'\n'+lines.join('\n')+'\n';
 }
 async function shareBlob(blob,name){
@@ -462,12 +524,12 @@ $('list').onclick=e=>{const b=e.target.closest('button');if(!b)return;const d=b.
   if(player){player.pause();if(player._k===d.play){player=null;b.textContent='▶ 再生';return;}}
   document.querySelectorAll('[data-play]').forEach(x=>x.textContent='▶ 再生');
   player=new Audio(URL.createObjectURL(o.blob));player._k=d.play;b.textContent='⏸ 停止';player.onended=()=>{b.textContent='▶ 再生';player=null;};player.play().catch(err=>status('再生できません: '+err.message,true));}
- if(d.view&&!running){session=load(d.view);drawT();drawS();drawG();drawM();status('過去の記録を表示中');}
+ if(d.view&&!running){session=load(d.view);drawT();drawS();drawG();drawM();drawV();status('過去の記録を表示中');}
  if(d.del){if(del[d.del]){localStorage.removeItem(KEY+d.del);aDel(+d.del);renderList();}else{del[d.del]=1;b.textContent='本当に？';setTimeout(()=>{delete del[d.del];renderList();},3000);}}
 };
 $('cal').onchange=()=>{try{localStorage.setItem('ls460cal',$('cal').value);}catch(e){}};
 try{const c=localStorage.getItem('ls460cal');if(c)$('cal').value=c;}catch(e){}
-const ro=new ResizeObserver(()=>{drawT();drawS();drawF();drawG();drawM();});ro.observe($('cT'));
+const ro=new ResizeObserver(()=>{drawT();drawS();drawF();drawG();drawM();drawV();});ro.observe($('cT'));
 renderList();
 if(!window.isSecureContext)status('注意: https で開かないとマイクと GPS が使えません。',true);
 }
