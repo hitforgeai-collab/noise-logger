@@ -124,7 +124,7 @@ button.sm{min-height:36px;flex:0 0 auto;font-size:13px;padding:0 12px}
 <script>
 {
 const $=id=>document.getElementById(id);
-const VERSION='v11';$('ver').textContent=VERSION;
+const VERSION='v12';$('ver').textContent=VERSION;
 // 起動時に最新版を確認し、新しければ自動で読み込み直す（iPhoneのキャッシュ対策）
 fetch('version.json?t='+Date.now(),{cache:'no-store'}).then(r=>r.ok?r.json():null).then(j=>{
  if(!j||!j.v||j.v===VERSION)return;
@@ -161,6 +161,7 @@ const cal=()=>100+(parseFloat($('cal').value)||0);
 const fmt=(v,d=1)=>v==null||!isFinite(v)?'':(+v).toFixed(d);
 function status(t,err){$('status').textContent=t;$('status').className=err?'err':'';}
 
+let bwChecked=false;
 let wA,fbuf,tbuf,specSum=null,specN=0,specEma,frame=0,topDb=null;
 // 1/3オクターブ中心周波数 25Hz〜8kHz（26本）
 const OCT=[];for(let n=-16;n<=9;n++)OCT.push(1000*2**(n/3));
@@ -205,6 +206,10 @@ function tick(){
  const r={t:Date.now(),lat:fresh?.lat,lon:fresh?.lon,acc:fresh?.acc,spd:fresh?.spd,hdg:fresh?.hdg,la,mx,lz,pkf,bands,oct,pat,md:mode,ac,m:(markFlag||modeFlag)?1:0};
  markFlag=false;modeFlag=false;session.rows.push(r);
  $('spd').innerHTML=(fresh&&fresh.spd!=null?fmt(fresh.spd,0):'--')+'<small>km/h</small>';
+ if(!bwChecked&&session.rows.length===6&&specEma){bwChecked=true;const hz=ctx.sampleRate/an.fftSize;let hi=0,mid=0;
+  for(let i=1;i<specEma.length;i++){const f=i*hz;if(f>=7200&&f<7900)hi+=specEma[i];else if(f>=2000&&f<4000)mid+=specEma[i];}
+  const r=10*Math.log10((hi+1e-30)/(mid+1e-30));session.mic.bwRatio=Math.round(r);
+  if(r<-40){session.mic.low=true;status('⚠️ 7kHz より上の音がほとんど入っていません（通話品質で録音中）。アプリを完全に終了して開き直してください。',true);}}
  drawT();drawS();drawG();drawM();
  if(session.rows.length%10===0)save();
 }
@@ -229,7 +234,8 @@ async function start(){
    micLabel=stream.getAudioTracks()[0].label||builtin.label;micNote='（本体マイクに切替）';
   }
  }catch(e){}
- ctx=new (window.AudioContext||window.webkitAudioContext)();await ctx.resume();
+ const AC=window.AudioContext||window.webkitAudioContext;try{ctx=new AC({sampleRate:48000});}catch(e){ctx=new AC();}await ctx.resume();
+ let trackSR=null;try{trackSR=stream.getAudioTracks()[0].getSettings().sampleRate||null;}catch(e){}
  an=ctx.createAnalyser();an.fftSize=8192;an.smoothingTimeConstant=0;
  ctx.createMediaStreamSource(stream).connect(an);
  fbuf=new Float32Array(an.frequencyBinCount);tbuf=new Float32Array(an.fftSize);
@@ -238,12 +244,15 @@ async function start(){
  if('geolocation' in navigator)watchId=navigator.geolocation.watchPosition(onPos,e=>status('位置情報: '+e.message+'（音だけ記録します）',true),{enableHighAccuracy:true,maximumAge:0,timeout:15000});
  try{wake=await navigator.wakeLock?.request('screen');}catch(e){}
  if($('rec').checked&&window.MediaRecorder){try{chunks=[];mr=new MediaRecorder(stream);mr.ondataavailable=e=>e.data.size&&chunks.push(e.data);mr.start(1000);}catch(e){mr=null;}}
- const carMic=ctx.sampleRate<32000;
- session={id:Date.now(),memo:$('memo').value,cal:parseFloat($('cal').value)||0,rows:[],mic:{label:micLabel,sr:ctx.sampleRate,car:carMic}};
+ const lowSR=(trackSR&&trackSR<32000)||ctx.sampleRate<32000;const btLike=/bluetooth|hands.?free|ハンズフリー|car|lexus|hfp/i.test(micLabel);
+ bwChecked=false;
+ session={id:Date.now(),memo:$('memo').value,cal:parseFloat($('cal').value)||0,rows:[],mic:{label:micLabel,sr:trackSR||ctx.sampleRate,ctxSR:ctx.sampleRate,car:btLike,low:lowSR}};
  timer=setInterval(analyse,100);secTimer=setInterval(tick,1000);
  running=true;$('sendBox').hidden=true;$('go').textContent='記録停止';$('go').classList.add('on');
- if(carMic)status(`⚠️ 車のハンズフリーマイク（${Math.round(ctx.sampleRate/1000)}kHz）で録っている可能性があります。iPhoneのBluetoothを切ってから記録し直してください。マイク: ${micLabel||'不明'}`,true);
- else status(`記録中（マイク: ${micLabel||'不明'}${micNote}・${Math.round(ctx.sampleRate/100)/10}kHz）。画面を消したりアプリを切り替えると記録が止まります。`);
+ const srTxt=`${Math.round((trackSR||ctx.sampleRate)/100)/10}kHz`;
+ if(btLike)status(`⚠️ 車のハンズフリーマイク（${micLabel}）で録っています。iPhoneのBluetoothを切ってから記録し直してください。`,true);
+ else if(lowSR)status(`⚠️ マイクが通話用の ${srTxt} で動いています（マイク: ${micLabel||'不明'}）。高い音が入りません。アプリを完全に終了して開き直してください。`,true);
+ else status(`記録中（マイク: ${micLabel||'不明'}${micNote}・${srTxt}）。画面を消したりアプリを切り替えると記録が止まります。`);
 }
 // ---- 音声ファイルの保存（IndexedDB：アプリを閉じても残る） ----
 let dbP=null;
@@ -288,7 +297,7 @@ async function prepareSend2(id){
  const patOf=r=>r.pat!=null?r.pat:(r.oct?10*Math.log10([12,13,14,15].reduce((a,i)=>a+10**(r.oct[i]/10),0)):null);
  const used=[...new Set(s.rows.map(r=>r.md).filter(v=>v!=null))];
  const acU=[...new Set(s.rows.map(r=>r.ac).filter(v=>v!=null))];
- const title=`LS460騒音記録 ${when} ${dur} 最高${mx}km/h${s.memo?' '+s.memo:''}${used.length?' ['+used.map(i=>MODES[i][0]).join('/')+']':''}${acU.length?' エアコン'+acU.map(v=>v?'ON':'OFF').join('/'):''}${s.mic?.car?' ⚠車マイク':s.mic?' iPhoneマイク':''}`;
+ const title=`LS460騒音記録 ${when} ${dur} 最高${mx}km/h${s.memo?' '+s.memo:''}${used.length?' ['+used.map(i=>MODES[i][0]).join('/')+']':''}${acU.length?' エアコン'+acU.map(v=>v?'ON':'OFF').join('/'):''}${s.mic?.car?' ⚠車マイク':s.mic?.low?' ⚠16kHz':s.mic?' iPhoneマイク':''}`;
  const stat=MODES.map((m,i)=>{const R=s.rows.filter(r=>r.md===i);if(!R.length)return'';const v=R.map(r=>r.spd).filter(x=>x!=null),pt=R.map(patOf).filter(x=>x!=null);
   return `・${m[0]}: ${R.length}秒 / 平均 ${v.length?(v.reduce((a,b)=>a+b,0)/v.length).toFixed(0):'--'} km/h / パターンノイズ ${pt.length?energyAvg(pt).toFixed(1):'--'} dB`;}).filter(Boolean).join('\n');
  const acStat=ACS.map((m,i)=>{const R=s.rows.filter(r=>r.ac===i);if(!R.length)return'';const v=R.map(r=>r.spd).filter(x=>x!=null),pt=R.map(patOf).filter(x=>x!=null);
@@ -419,7 +428,7 @@ function toCSV(s){
  const h=['時刻','緯度','経度','GPS精度m','速度kmh','方位','dBA_Leq','dBA_max','dBZ','卓越周波数Hz',...BANDS.map(b=>b[0].split(' ')[0]),'マーク',...OCTL.map(l=>l+'Hz'),'音声メモ','パターンノイズdB','走行モード','エアコン'];
  const iso=t=>{const d=new Date(t),p=n=>String(n).padStart(2,'0');return `${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;};
  const lines=s.rows.map(r=>[iso(r.t),fmt(r.lat,6),fmt(r.lon,6),fmt(r.acc,0),fmt(r.spd,1),fmt(r.hdg,0),fmt(r.la),fmt(r.mx),fmt(r.lz),Math.round(r.pkf),...r.bands.map(v=>fmt(v)),r.m,...(r.oct||OCT.map(()=>null)).map(v=>fmt(v)),r.v||'',fmt(r.pat),r.md!=null?MODES[r.md][0]:'',r.ac==null?'':(r.ac?'ON':'OFF')].join(','));
- return '﻿'+`# メモ: ${(s.memo||'').replace(/[\r\n,]/g,' ')} / 校正 ${s.cal}dB / マイク: ${(s.mic?.label||'不明').replace(/[\r\n,]/g,' ')} ${s.mic?Math.round(s.mic.sr)+'Hz':''}${s.mic?.car?' 車ハンズフリーの可能性':''}\n`+h.join(',')+'\n'+lines.join('\n')+'\n';
+ return '﻿'+`# メモ: ${(s.memo||'').replace(/[\r\n,]/g,' ')} / 校正 ${s.cal}dB / マイク: ${(s.mic?.label||'不明').replace(/[\r\n,]/g,' ')} ${s.mic?Math.round(s.mic.sr)+'Hz':''}${s.mic?.car?' 車ハンズフリー':''}${s.mic?.low?' 通話品質(帯域制限)':''}${s.mic?.bwRatio!=null?' 高域比'+s.mic.bwRatio+'dB':''}\n`+h.join(',')+'\n'+lines.join('\n')+'\n';
 }
 async function shareBlob(blob,name){
  const f=new File([blob],name,{type:blob.type});
